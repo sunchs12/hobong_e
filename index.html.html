@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro Galaga Shooter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; touch-action: none; }
+        #gameContainer { position: relative; width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
+        canvas { display: block; background: #000; cursor: crosshair; }
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.85); color: #0ff; z-index: 10; }
+        .hud { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; color: #ff0; font-size: 20px; font-weight: bold; pointer-events: none; z-index: 5; text-shadow: 2px 2px #f0f; }
+        button { padding: 15px 30px; font-size: 24px; background: transparent; border: 2px solid #0ff; color: #0ff; cursor: pointer; transition: 0.3s; text-transform: uppercase; }
+        button:hover { background: #0ff; color: #000; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <!-- HUD -->
+        <div class="hud">
+            <div>SCORE: <span id="scoreVal">0</span></div>
+            <div>LIFE: <span id="lifeVal">3</span></div>
+        </div>
+
+        <!-- Start/Game Over UI -->
+        <div id="uiLayer" class="ui-layer">
+            <h1 id="title" class="text-6xl font-bold mb-4 animate-pulse">GALAGA</h1>
+            <p id="msg" class="text-xl mb-6 text-white">좌우 이동: 키보드/터치드래그, 발사: 스페이스/탭</p>
+            <button id="startBtn">START GAME</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const uiLayer = document.getElementById('uiLayer');
+        const scoreEl = document.getElementById('scoreVal');
+        const lifeEl = document.getElementById('lifeVal');
+        const startBtn = document.getElementById('startBtn');
+        const titleEl = document.getElementById('title');
+        const msgEl = document.getElementById('msg');
+
+        let width, height;
+        let score = 0;
+        let lives = 3;
+        let gameRunning = false;
+        let keys = {};
+        
+        let player = { x: 0, y: 0, w: 40, h: 40, speed: 6 };
+        let bullets = [];
+        let enemyBullets = [];
+        let enemies = [];
+        let enemySpeed = 0.5; // 적 이동 속도 하향
+        let enemyDirection = 1;
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+            player.x = width / 2 - 20;
+            player.y = height - 100;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Touch control
+        let isDragging = false;
+        canvas.addEventListener('touchstart', (e) => {
+            isDragging = true;
+            if(!gameRunning) return;
+            fireBullet(); // Tap to fire
+        });
+        canvas.addEventListener('touchmove', (e) => {
+            if(!gameRunning) return;
+            player.x = e.touches[0].clientX - player.w / 2;
+        });
+        canvas.addEventListener('touchend', () => isDragging = false);
+
+        function fireBullet() {
+            if (!gameRunning) return;
+            bullets.push({ x: player.x + player.w/2 - 2, y: player.y, w: 4, h: 10, speed: 8 });
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            uiLayer.classList.remove('hidden');
+            titleEl.innerText = "GAME OVER";
+            msgEl.innerText = `최종 점수: ${score}`;
+            startBtn.innerText = "다시하기";
+        }
+
+        function initEnemies() {
+            enemies = [];
+            const rows = 3;
+            const cols = 8;
+            for(let i=0; i<rows; i++) {
+                for(let j=0; j<cols; j++) {
+                    enemies.push({ 
+                        x: 50 + j * (width / cols), 
+                        y: 50 + i * 60, 
+                        w: 30, h: 30, 
+                        color: i === 0 ? '#f0f' : (i === 1 ? '#0ff' : '#ff0') 
+                    });
+                }
+            }
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // Player logic
+            if (keys['ArrowLeft'] && player.x > 0) player.x -= player.speed;
+            if (keys['ArrowRight'] && player.x < width - player.w) player.x += player.speed;
+            if (keys['Space']) {
+                if (!player.lastShot || Date.now() - player.lastShot > 200) {
+                    fireBullet();
+                    player.lastShot = Date.now();
+                }
+            }
+
+            // Bullet logic
+            bullets.forEach((b, i) => {
+                b.y -= b.speed;
+                if (b.y < 0) bullets.splice(i, 1);
+            });
+
+            // Enemy logic
+            let hitEdge = false;
+            enemies.forEach((e, ei) => {
+                e.x += enemySpeed * enemyDirection;
+                if (e.x + e.w > width || e.x < 0) hitEdge = true;
+                
+                // Random enemy fire
+                if (Math.random() < 0.002) {
+                    enemyBullets.push({ x: e.x + e.w / 2, y: e.y + e.h, w: 4, h: 10, speed: 5 });
+                }
+
+                // Player collision with enemy
+                if (e.x < player.x + player.w && e.x + e.w > player.x && e.y < player.y + player.h && e.y + e.h > player.y) {
+                    lives = 0;
+                    gameOver();
+                }
+            });
+            if (hitEdge) {
+                enemyDirection *= -1;
+                enemies.forEach(e => e.y += 20); // 적이 내려오는 거리 축소
+            }
+
+            // Enemy bullet logic
+            enemyBullets.forEach((b, i) => {
+                b.y += b.speed;
+                if (b.y > height) enemyBullets.splice(i, 1);
+                // Player hit by bullet
+                if (b.x < player.x + player.w && b.x + b.w > player.x && b.y < player.y + player.h && b.y + b.h > player.y) {
+                    enemyBullets.splice(i, 1);
+                    lives--;
+                    lifeEl.innerText = lives;
+                    if (lives <= 0) gameOver();
+                }
+            });
+
+            // Bullet hits enemy
+            bullets.forEach((b, bi) => {
+                enemies.forEach((e, ei) => {
+                    if (b.x < e.x + e.w && b.x + b.w > e.x && b.y < e.y + e.h && b.y + b.h > e.y) {
+                        enemies.splice(ei, 1);
+                        bullets.splice(bi, 1);
+                        score += 100;
+                        scoreEl.innerText = score;
+                    }
+                });
+            });
+
+            if (enemies.length === 0) {
+                enemySpeed += 0.2;
+                initEnemies();
+            }
+
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+
+            // Draw starfield
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, width, height);
+
+            // Draw player (Rocket + KHNP)
+            ctx.fillStyle = '#0ff';
+            // Rocket Body
+            ctx.fillRect(player.x + 18, player.y, 4, 30);
+            // Rocket Tip
+            ctx.beginPath();
+            ctx.moveTo(player.x + 20, player.y - 5);
+            ctx.lineTo(player.x + 10, player.y + 15);
+            ctx.lineTo(player.x + 30, player.y + 15);
+            ctx.fill();
+            // Fins
+            ctx.fillRect(player.x + 10, player.y + 25, 5, 10);
+            ctx.fillRect(player.x + 25, player.y + 25, 5, 10);
+            // KHNP Logo
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 8px Arial';
+            ctx.fillText('KHNP', player.x + 8, player.y + 22);
+
+            // Draw bullets
+            ctx.fillStyle = '#ff0';
+            bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+            // Draw enemy bullets
+            ctx.fillStyle = '#f00';
+            enemyBullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+            // Draw enemies (Detailed Aliens)
+            enemies.forEach(e => {
+                ctx.fillStyle = e.color;
+                // Main body
+                ctx.fillRect(e.x + 5, e.y, 20, 20);
+                // Antennae
+                ctx.fillRect(e.x + 2, e.y - 5, 5, 5);
+                ctx.fillRect(e.x + 23, e.y - 5, 5, 5);
+                // "Legs" or side wings
+                ctx.fillRect(e.x, e.y + 20, 5, 10);
+                ctx.fillRect(e.x + 25, e.y + 20, 5, 10);
+                
+                // Eyes
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(e.x + 8, e.y + 5, 4, 4);
+                ctx.fillRect(e.x + 18, e.y + 5, 4, 4);
+            });
+        }
+
+        function startGame() {
+            score = 0;
+            lives = 3;
+            enemySpeed = 1;
+            scoreEl.innerText = score;
+            lifeEl.innerText = lives;
+            bullets = [];
+            enemyBullets = [];
+            initEnemies();
+            uiLayer.classList.add('hidden');
+            gameRunning = true;
+            update();
+        }
+
+        startBtn.addEventListener('click', startGame);
+    </script>
+</body>
+</html>
